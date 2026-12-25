@@ -1,0 +1,10 @@
+{
+  "name": "stremio-baixar",
+  "version": "1.0.0",
+  "description": "Addon do Stremio que baixa o vídeo junto com a legenda.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}

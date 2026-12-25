@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex">
+<title>Baixar no Stremio</title>
+<link rel="icon" href="/icone.png">
+<link rel="stylesheet" href="/estilo.css">
+<script type="module" src="/pagina.js"></script>
+</head>
+<body>
+<main>
+    <header class="tela barras" id="tela">
+        <h1 class="fala"><span id="titulo">Baixe do Stremio com a legenda junto</span><span id="detalhe"></span></h1>
+    </header>
+
+    <section id="passo-versoes" hidden>
+        <h2 id="titulo-versoes">Escolha a versão</h2>
+        <p id="procura" role="status"></p>
+        <div id="versoes"></div>
+        <p class="apoio" id="recusadas"></p>
+    </section>
+
+    <section id="passo-fontes">
+        <h2 id="titulo-fontes">1. Diga de onde vêm seus vídeos</h2>
+        <p>No Stremio, abra Addons, ache o addon que você usa para assistir, toque em compartilhar e copie o link.</p>
+        <form id="form-fonte">
+            <label for="fonte">Link do addon</label>
+            <div class="linha">
+                <input id="fonte" type="text" inputmode="url" placeholder="https://…/manifest.json" autocomplete="off" autocapitalize="off" spellcheck="false">
+                <button class="botao" id="adicionar">Adicionar</button>
+            </div>
+            <p class="resposta" id="resposta-fonte" role="status"></p>
+        </form>
+        <ul class="lista" id="fontes"></ul>
+    </section>
+
+    <section id="passo-instalar">
+        <h2>2. Instale no Stremio</h2>
+        <p>Basta uma vez: vale para todos os aparelhos da sua conta.</p>
+        <p class="acoes">
+            <a class="botao" id="instalar">Instalar no Stremio</a>
+            <button class="discreto" id="copiar" type="button">Copiar link</button>
+        </p>
+        <p id="reinstalar" hidden>Depois de instalar com a nova lista, remova o Baixar antigo em Addons.</p>
+        <p class="apoio">Se o Stremio não abrir, copie o link e cole em Addons, na opção Adicionar Addon.</p>
+        <p><code id="link"></code></p>
+        <p class="apoio" id="aviso-chave" hidden>Este link leva junto os endereços acima. Se algum deles tiver uma chave sua, não o compartilhe.</p>
+    </section>
+
+    <section id="passo-usar">
+        <h2>3. Abra um filme e toque em ⬇&nbsp;Baixar</h2>
+        <p>A opção fica na lista de versões do filme ou do episódio. Se a lista for longa, escolha Baixar no filtro que fica no alto dela.</p>
+    </section>
+    <noscript>Esta página precisa de JavaScript para funcionar.</noscript>
+</main>
+
+<section class="barra" id="barra" aria-label="Baixar" hidden>
+    <div class="miolo">
+        <p class="arquivo"><strong id="arquivo"></strong> <span id="tamanho"></span></p>
+        <div class="campo"><label for="legenda">Legenda</label><select id="legenda"></select></div>
+        <p class="apoio" id="aviso-legenda" role="status"></p>
+        <p class="acoes">
+            <a class="botao" id="baixar" target="_blank" rel="noopener">Baixar vídeo e legenda</a>
+            <button class="discreto" id="so-legenda" type="button">Só a legenda</button>
+        </p>
+        <p class="apoio" id="andamento" role="status"></p>
+        <details id="ajuda" hidden>
+            <summary>Não começou?</summary>
+            <ul>
+                <li>Abra o Stremio, volte aqui e toque em baixar de novo.</li>
+                <li>No Android, abra as configurações do Stremio e ligue “Executar em segundo plano” ou “Executar como serviço em primeiro plano”. Sem isso, o celular pode desligar o Stremio enquanto você usa o navegador.</li>
+                <li><a id="alternativa" target="_blank" rel="noopener noreferrer">Tente por outro caminho</a>. O vídeo vem com o nome original.</li>
+            </ul>
+        </details>
+    </div>
+</section>
+</body>
+</html>
