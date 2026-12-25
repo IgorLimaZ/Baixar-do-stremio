@@ -208,8 +208,8 @@ export function descreverVersao(stream) {
 
 const decodificarTrecho = (t) => { try { return decodeURIComponent(t); } catch (e) { return t; } };
 
-// ".mkv", ou '' se nada no que o addon enviou disser o tipo do vídeo.
-function extensaoDe(stream) {
+// ".mkv", ou '' se nada disser o tipo do vídeo.
+function extensaoDe(stream, medida) {
     const torrent = torrentDe(stream);
     const u = enderecoWeb(stream.url);
     for (const nome of [(stream.behaviorHints || {}).filename, torrent && torrent.nome, u && decodificarTrecho(u.pathname)]) {
@@ -217,7 +217,8 @@ function extensaoDe(stream) {
         if (m) return m[0].toLowerCase();
     }
     const m = VIDEO_NO_TEXTO.exec(textoDe(stream.description) || textoDe(stream.title));
-    return m ? m[0].toLowerCase() : '';
+    if (m) return m[0].toLowerCase();
+    return medida && medida.extensao ? `.${medida.extensao}` : '';
 }
 
 const APELIDOS = { '8k': '8K', '4k': '4K', uhd: '4K', '2k': '1440p', qhd: '1440p', fhd: '1080p', fullhd: '1080p' };
@@ -257,8 +258,9 @@ function tamanhoDeBytes(bytes) {
     return escreverTamanho(valor, unidades[0]);
 }
 
-// { resolucao, tamanho, extensao } prontos para mostrar; '' no que o addon não informou.
-export function fichaDoArquivo(stream) {
+// { resolucao, tamanho, extensao } prontos para mostrar; '' no que não se sabe.
+// `medida` é o que o próprio site do vídeo respondeu (ver api/medir.js), quando o addon não informou.
+export function fichaDoArquivo(stream, medida) {
     const dicas = stream.behaviorHints || {};
     const nome = textoDe(stream.name);
     const u = enderecoWeb(stream.url);
@@ -266,17 +268,32 @@ export function fichaDoArquivo(stream) {
     const textos = [nome, textoDe(dicas.filename), textoDe(stream.description) || textoDe(stream.title), torrent ? torrent.nome : u ? decodificarTrecho(u.pathname) : ''];
     const primeiro = (achar) => textos.reduce((achado, texto) => achado || achar(texto), '');
     const generica = /(?:^|\s)([HS]D)(?=\s|$)/i.exec(nome); // só no nome: "DTS-HD" no texto é áudio
+    const bytes = (medida && medida.tamanho) || (Number.isInteger(dicas.videoSize) ? dicas.videoSize : 0);
     return {
         resolucao: primeiro(resolucaoEm) || (generica ? generica[1].toUpperCase() : ''),
-        tamanho: Number.isInteger(dicas.videoSize) && dicas.videoSize > 0 ? tamanhoDeBytes(dicas.videoSize) : tamanhoEm(textos[2]) || primeiro(tamanhoEm),
-        extensao: extensaoDe(stream).slice(1).toUpperCase(),
+        tamanho: bytes > 0 ? tamanhoDeBytes(bytes) : tamanhoEm(textos[2]) || primeiro(tamanhoEm),
+        extensao: extensaoDe(stream, medida).slice(1).toUpperCase(),
     };
 }
 
-export function faltaNaFicha({ resolucao, tamanho, extensao }) {
-    const falta = [[resolucao, 'resolução'], [tamanho, 'tamanho'], [extensao, 'extensão']].filter(([valor]) => !valor).map(([, rotulo]) => rotulo);
-    if (!falta.length) return '';
-    return `${listar(falta)} não informad${falta.includes('tamanho') ? 'o' : 'a'}${falta.length > 1 ? 's' : ''}`;
+// Só link direto dá para medir de longe. O tamanho de um torrent aparece quando o download começa.
+export function daParaMedir(stream) {
+    if (torrentDe(stream) || !enderecoWeb(stream.url)) return false;
+    const { tamanho, extensao } = fichaDoArquivo(stream);
+    return !tamanho || !extensao;
+}
+
+const naoInformados = (falta) => `${listar(falta)} não informad${falta.includes('tamanho') ? 'o' : 'a'}${falta.length > 1 ? 's' : ''}`;
+
+export function faltaNaFicha({ resolucao, tamanho, extensao }, stream = {}) {
+    const doVideo = resolucao ? [] : ['resolução'];
+    const doArquivo = [[tamanho, 'tamanho'], [extensao, 'extensão']].filter(([valor]) => !valor).map(([, rotulo]) => rotulo);
+    if (torrentDe(stream) && doArquivo.length) {
+        const depois = `${listar(doArquivo)} aparece${doArquivo.length > 1 ? 'm' : ''} ao começar a baixar`;
+        return doVideo.length ? `${naoInformados(doVideo)}; ${depois}` : depois;
+    }
+    const falta = [...doVideo, ...doArquivo];
+    return falta.length ? naoInformados(falta) : '';
 }
 
 // O nome da versão costuma ser só "Addon 1080p", o que a página já mostra em outro lugar.
@@ -291,13 +308,12 @@ const cinco987 = (texto) => encodeURIComponent(texto).replace(/['()*]/g, (c) => 
 
 // O cabeçalho que faz o navegador salvar com o nome escolhido, em vez de tocar o vídeo.
 function salvarComo(nome) {
-    if (!nome) return 'Content-Disposition:attachment';
     const simples = nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7e]|["\\%]/g, '_');
     return `Content-Disposition:attachment; filename="${simples}"; filename*=UTF-8''${cinco987(nome)}`;
 }
 
 // O servidor do Stremio busca `destino` + `caminho` e devolve com os cabeçalhos pedidos.
-// Ele decodifica as opções duas vezes.
+// Ele decodifica as opções duas vezes. Antes da versão 4.24.0, só aceitava destinos https.
 function peloServidor({ destino, caminho, busca = '', cabecalhos = [], nome }) {
     const opcoes = [['d', destino], ...cabecalhos.map((c) => ['h', c]), ['r', salvarComo(nome)]];
     const trecho = encodeURIComponent(opcoes.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&'));
@@ -310,47 +326,46 @@ function regrasDoEpisodio({ temporada, episodio }) {
     return [`/(?:^|[^a-z0-9])s0*${temporada}[\\s._-]*e${fim}/i`, `/(?:^|[^a-z0-9])0*${temporada}x${fim}/i`];
 }
 
+// O nome do arquivo dentro do torrent, se o addon o informar.
+function nomeNoTorrent(stream, torrent) {
+    const linhas = (textoDe(stream.description) || textoDe(stream.title)).split('\n');
+    const candidatos = [textoDe((stream.behaviorHints || {}).filename), ...linhas, torrent.nome];
+    const nomes = candidatos.map((t) => t.trim().split(/[\\/]/).pop().replace(/^[^\p{L}\p{N}[(]+/u, ''));
+    return nomes.find((n) => VIDEO_NO_FIM.test(n)) || '';
+}
+
 /*
- * { href: link que salva o vídeo com o nome certo,
- *   arquivo: esse nome, com a extensão quando ela é conhecida,
- *   base: o nome sem extensão, para a legenda ficar igual,
- *   alternativa: outro link, para quando o primeiro não abrir }
+ * { href: link que faz o navegador salvar o vídeo,
+ *   arquivo: o nome com que ele vai chegar, ou '' se só o torrent sabe,
+ *   base: esse nome sem extensão, para a legenda ficar igual,
+ *   alternativa: o endereço do próprio site do vídeo, para quando o Stremio não conseguir buscar }
  */
-export function montarVideo(stream, nomeBase, episodio) {
+export function montarVideo(stream, nomeBase, episodio, medida) {
     const dicas = stream.behaviorHints || {};
     const torrent = torrentDe(stream);
-    const u = torrent ? null : new URL(stream.url);
-    const extensao = extensaoDe(stream);
 
     if (torrent) {
-        // Sem saber o tipo, o nome vai no fim do endereço: o navegador completa a extensão pelo tipo que o
-        // servidor informa, desde que o nome não tenha ponto. O "%" confunde o servidor nessa posição.
-        const base = extensao ? nomeBase : nomeBase.replace(/[.%]/g, ' ').replace(/\s+/g, ' ').trim();
-        const caminho = `/${torrent.infoHash}/${torrent.fileIdx}`;
-        const consulta = torrent.fontes.map((t) => ['tr', t]);
+        // Endereço simples: o repasse deixaria escolher o nome, mas só funciona da 4.24.0 em diante.
+        const consulta = [['download', '1'], ...torrent.fontes.map((t) => ['tr', t])];
         const filtros = textosDe(stream.fileMustInclude);
         for (const f of filtros.length || torrent.fileIdx >= 0 || !episodio ? filtros : regrasDoEpisodio(episodio)) consulta.push(['f', f]);
-        const busca = consulta.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+        const arquivo = nomeNoTorrent(stream, torrent);
         return {
-            base,
-            arquivo: base + extensao,
-            href: peloServidor({
-                destino: SERVIDOR,
-                caminho: extensao ? caminho : `${caminho}/${encodeURIComponent(base)}`,
-                busca: busca && `?${busca}`,
-                nome: extensao && base + extensao,
-            }),
-            alternativa: `${SERVIDOR}${caminho}?download=1${busca && `&${busca}`}`,
+            arquivo,
+            base: arquivo.replace(VIDEO_NO_FIM, '') || nomeBase,
+            href: `${SERVIDOR}/${torrent.infoHash}/${torrent.fileIdx}?${consulta.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&')}`,
+            alternativa: '',
         };
     }
 
+    const u = new URL(stream.url);
     const { request } = dicas.proxyHeaders || {};
     const cabecalhos = request && typeof request === 'object' ? Object.entries(request).map(([k, v]) => `${k}:${v}`) : [];
     const senha = u.username && `${u.username}${u.password && `:${u.password}`}@`;
-    const arquivo = nomeBase + (extensao || '.mp4');
+    const arquivo = nomeBase + (extensaoDe(stream, medida) || '.mp4');
     return {
-        base: nomeBase,
         arquivo,
+        base: nomeBase,
         href: peloServidor({
             destino: `${u.protocol}//${senha}${u.host}`,
             caminho: u.pathname.replace(/%/g, '%25'), // o servidor decodifica o caminho uma vez; assim ele chega igual ao site

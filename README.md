@@ -2,7 +2,7 @@
 
 Addon que baixa o filme ou o episódio junto com a legenda.
 
-Na lista de versões do Stremio aparece a opção **⬇ Baixar**. Ela abre uma página no navegador, onde você escolhe a versão e a legenda. O navegador salva os dois arquivos com o mesmo nome, para o player juntar um ao outro.
+Na lista de versões do Stremio aparece a opção **⬇ Baixar**. Ela abre uma página no navegador, onde você escolhe a versão e a legenda. O navegador salva os dois arquivos.
 
 ## Publicar
 
@@ -15,18 +15,20 @@ Cada mudança enviada para este repositório é publicada sozinha.
 
 ## O que saber
 
-- Cada versão mostra a resolução, o tamanho e a extensão do arquivo. Essas informações vêm do addon de conteúdo; quando ele não envia alguma, a página diz.
-- O Stremio precisa ficar aberto até o download terminar. É ele que busca o vídeo; o navegador só salva.
+- Cada versão mostra a resolução, o tamanho e a extensão do arquivo. Quando o addon de conteúdo não envia o tamanho de um link direto, a página pergunta ao site do vídeo. O tamanho de um torrent aparece quando o download começa.
+- Links diretos são salvos com o nome do filme. Torrents vêm com o nome original, e a legenda usa esse mesmo nome quando o addon o informa.
+- O Stremio precisa estar aberto no mesmo aparelho até o download terminar. É ele que busca o vídeo; o navegador só salva.
 - No Android, abra as configurações do Stremio e ligue **Executar em segundo plano** ou **Executar como serviço em primeiro plano**, a que aparecer. Sem isso, o celular pode desligar o Stremio enquanto o navegador está na frente.
 - Vídeos transmitidos em partes (HLS), do YouTube ou que abrem em outro site não podem ser salvos assim. A página avisa quando for o caso.
 - Não funciona em TVs.
-- O vídeo não passa pela Vercel. Ela só entrega a página e a opção que aparece no Stremio.
+- O vídeo não passa pela Vercel. Ela só entrega a página, responde ao Stremio e pergunta o tamanho dos links diretos.
 
 ## Por dentro
 
 | Arquivo | O que faz |
 | --- | --- |
 | `api/addon.js` | Responde ao Stremio: o manifesto e a opção ⬇ Baixar de cada título. |
+| `api/medir.js` e `lib/medidor.js` | Perguntam o tamanho de um link direto ao site do vídeo. |
 | `public/pagina.js` | A página: ajustes, lista de versões e legendas. |
 | `public/nucleo.js` | As regras: links, nomes de arquivo, download e legendas. |
 | `vercel.json` | Endereços do addon e cabeçalhos de segurança. |

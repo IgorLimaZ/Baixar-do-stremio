@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import querystring from 'node:querystring';
 import {
     enderecoDeAddon, recurso, empacotar, desempacotar, lerRota, linksDoAddon, episodioDe, darNome,
-    motivoParaNaoBaixar, explicarRecusadas, descreverVersao, fichaDoArquivo, faltaNaFicha, nomeSemRepeticao, montarVideo, listarLegendas, escolherLegenda, prepararLegenda,
+    motivoParaNaoBaixar, explicarRecusadas, descreverVersao, fichaDoArquivo, faltaNaFicha, daParaMedir, nomeSemRepeticao, montarVideo, listarLegendas, escolherLegenda, prepararLegenda,
 } from '../public/nucleo.js';
 
 const IH = '8717ef6a5b5c02c43624fff2cf6d0b0d241eedeb';
@@ -18,19 +18,27 @@ function comoOStremioLe(href) {
     assert.ok(m, `não passa pelo servidor do Stremio: ${href}`);
     const op = querystring.parse(decodeURIComponent(m[1]));
     const resposta = String(op.r);
-    assert.match(resposta, /^Content-Disposition:attachment(;|$)/);
+    assert.match(resposta, /^Content-Disposition:attachment;/);
     return {
         destino: op.d,
         cabecalhos: [].concat(op.h || []),
-        // sem nome no cabeçalho, o navegador usa o fim do endereço e completa a extensão pelo tipo do vídeo
-        nome: decodeURIComponent((/filename\*=UTF-8''([^;]+)/.exec(resposta) || [, decodeURIComponent(m[2]).split('/').pop()])[1]),
-        completaExtensao: !/filename/.test(resposta),
-        reserva: (/filename="([^"]*)"/.exec(resposta) || [])[1],
+        nome: decodeURIComponent(/filename\*=UTF-8''([^;]+)/.exec(resposta)[1]),
+        reserva: /filename="([^"]*)"/.exec(resposta)[1],
         caminho: decodeURIComponent(m[2]),
         consulta: u.searchParams,
         busca: u.search,
         resposta,
     };
+}
+
+// Torrent usa o endereço simples do servidor, o único que funciona em todas as versões do Stremio:
+// antes da 4.24.0, o repasse (/proxy) só aceitava destinos https e respondia erro 500 para ele mesmo.
+function comoTorrent(href) {
+    const u = new URL(href);
+    assert.equal(u.origin, 'http://127.0.0.1:11470');
+    assert.doesNotMatch(u.pathname, /proxy/);
+    assert.equal(u.searchParams.get('download'), '1'); // é o que faz o navegador salvar em vez de tocar
+    return { caminho: u.pathname, consulta: u.searchParams };
 }
 
 /* ------------------------------------------------------ links de addons -- */
@@ -213,6 +221,27 @@ test('diz com clareza o que o addon não informou', () => {
     assert.equal(falta('', '', ''), 'resolução, tamanho e extensão não informados');
 });
 
+test('em torrent, diz quando o tamanho vai aparecer, em vez de só dizer que falta', () => {
+    const falta = (stream) => faltaNaFicha(fichaDoArquivo(stream), stream);
+    assert.equal(falta({ infoHash: IH, name: '1080p' }), 'tamanho e extensão aparecem ao começar a baixar');
+    assert.equal(falta({ infoHash: IH, name: '1080p', behaviorHints: { filename: 'a.mkv' } }), 'tamanho aparece ao começar a baixar');
+    assert.equal(falta({ infoHash: IH, title: 'a.mkv 💾 2 GB' }), 'resolução não informada');
+    assert.equal(falta({ infoHash: IH }), 'resolução não informada; tamanho e extensão aparecem ao começar a baixar');
+    assert.equal(falta({ url: 'https://a.exemplo/x', name: '1080p' }), 'tamanho e extensão não informados');
+});
+
+test('link direto sem tamanho pode ser medido; o que foi medido entra na ficha', () => {
+    const direto = { url: 'https://a.exemplo/f', name: '720p' };
+    assert.ok(daParaMedir(direto));
+    assert.deepEqual(ficha(direto), ['720p', '', '']);
+    const { resolucao, tamanho, extensao } = fichaDoArquivo(direto, { tamanho: 1395864371, extensao: 'mp4' });
+    assert.deepEqual([resolucao, tamanho, extensao], ['720p', '1,3 GB', 'MP4']);
+    assert.deepEqual(Object.values(fichaDoArquivo({ url: 'https://a.exemplo/f.mkv', name: '720p' }, { tamanho: null, extensao: null })), ['720p', '', 'MKV']);
+    assert.equal(daParaMedir({ url: 'https://a.exemplo/f.mkv', title: '💾 2 GB' }), false); // já sabe tudo
+    assert.equal(daParaMedir({ infoHash: IH }), false);
+    assert.equal(daParaMedir({ url: `magnet:?xt=urn:btih:${IH}` }), false);
+});
+
 test('não repete, embaixo, o nome do addon e a resolução que já estão à vista', () => {
     assert.equal(nomeSemRepeticao('Fonte Um 1080p', 'Fonte Um'), '');
     assert.equal(nomeSemRepeticao('1080p', 'Fonte Um'), '');
@@ -224,54 +253,28 @@ test('não repete, embaixo, o nome do addon e a resolução que já estão à vi
 
 /* ------------------------------------------------------ link do vídeo -- */
 
-test('torrent: o servidor do Stremio entrega o arquivo já com o nome do filme', () => {
-    const v = montarVideo({ infoHash: IH.toUpperCase(), fileIdx: 3, sources: ['tracker:udp://um.exemplo:80/announce', 'dht:abc'], behaviorHints: { filename: 'Filme.2024.mkv' } }, 'Filme de Teste (2024)');
-    const s = comoOStremioLe(v.href);
-    assert.equal(s.destino, 'http://127.0.0.1:11470');
+test('torrent: pede ao servidor do Stremio pelo endereço que toda versão entende, com os rastreadores', () => {
+    const v = montarVideo({ infoHash: IH.toUpperCase(), fileIdx: 3, sources: ['tracker:udp://um.exemplo:80/announce', 'dht:abc'] }, 'Filme de Teste (2024)');
+    const s = comoTorrent(v.href);
     assert.equal(s.caminho, `/${IH}/3`);
     assert.deepEqual(s.consulta.getAll('tr'), ['tracker:udp://um.exemplo:80/announce', 'dht:abc']);
-    assert.equal(s.nome, 'Filme de Teste (2024).mkv');
-    assert.equal(v.base, 'Filme de Teste (2024)');
-    assert.equal(v.arquivo, 'Filme de Teste (2024).mkv'); // o nome que a página mostra antes de baixar
+    assert.equal(comoTorrent(montarVideo({ infoHash: IH }, 'Filme').href).caminho, `/${IH}/-1`); // o servidor escolhe o maior arquivo
+    assert.equal(v.alternativa, '');
 });
 
-test('nome com acento, aspas, ponto e vírgula e travessão chega inteiro', () => {
-    const base = 'Ação & Cia; "o fim" (2024) – título 100%';
-    const s = comoOStremioLe(montarVideo({ infoHash: IH, fileIdx: 0, behaviorHints: { filename: 'a.mp4' } }, base).href);
-    assert.equal(s.nome, `${base}.mp4`);
-    assert.match(s.resposta, /^[\x20-\x7e]+$/); // cabeçalho HTTP só aceita ASCII
-    assert.doesNotMatch(s.reserva, /["\\]/);
-    assert.match(s.reserva, /\.mp4$/);
-});
-
-test('descobre o tipo do vídeo pelo nome, pelo endereço ou pela descrição', () => {
-    const nome = (stream) => comoOStremioLe(montarVideo(stream, 'Filme').href).nome;
-    assert.equal(nome({ url: 'https://a.exemplo/pasta/Filme.AVI?sig=1' }), 'Filme.avi');
-    assert.equal(nome({ infoHash: IH, title: 'Pacote completo\nFilme.2024.1080p.mp4\n👤 4 💾 2 GB' }), 'Filme.mp4');
-    assert.equal(nome({ infoHash: IH, fileIdx: 0, behaviorHints: { filename: 'x.webm' }, title: 'y.mkv' }), 'Filme.webm');
-});
-
-test('torrent de tipo desconhecido: o navegador completa a extensão, e nenhum ponto do título vira extensão', () => {
-    const v = montarVideo({ infoHash: IH, fileIdx: 0, title: '👤 4 💾 2 GB' }, 'Dr. Fulano & S.H.O.W. (2024) 100%');
-    const s = comoOStremioLe(v.href);
-    assert.ok(s.completaExtensao);
-    assert.equal(s.nome, 'Dr Fulano & S H O W (2024) 100');
-    assert.equal(s.caminho.split('/').slice(0, 3).join('/'), `/${IH}/0`);
-    assert.equal(v.base, s.nome); // a legenda usa o mesmo nome
-    assert.equal(decodeURIComponent(new URL(v.href).pathname.split('/').pop()), s.nome); // é daqui que o navegador tira o nome
-});
-
-test('link direto de tipo desconhecido sai como mp4, porque arquivo sem extensão o celular não abre', () => {
-    const v = montarVideo({ url: 'https://a.exemplo/baixar?id=5' }, 'Dr. Fulano (2024)');
-    assert.equal(comoOStremioLe(v.href).nome, 'Dr. Fulano (2024).mp4');
-    assert.equal(v.base, 'Dr. Fulano (2024)');
-    assert.equal(v.arquivo, 'Dr. Fulano (2024).mp4');
+test('o torrent vem com o nome original, e a legenda usa esse mesmo nome quando o addon o informa', () => {
+    const nomes = (stream) => { const { base, arquivo } = montarVideo({ infoHash: IH, fileIdx: 0, ...stream }, 'Filme de Teste (2024)'); return [base, arquivo]; };
+    assert.deepEqual(nomes({ behaviorHints: { filename: 'Filme.2024.1080p.mkv' }, title: 'outro.mp4' }), ['Filme.2024.1080p', 'Filme.2024.1080p.mkv']);
+    assert.deepEqual(nomes({ title: 'Pacote completo\nPasta/Filme 2024 [BR].mp4\n👤 4 💾 2 GB' }), ['Filme 2024 [BR]', 'Filme 2024 [BR].mp4']);
+    assert.deepEqual(nomes({ infoHash: undefined, url: `magnet:?xt=urn:btih:${IH}&dn=Filme.mkv` }), ['Filme', 'Filme.mkv']);
+    // sem saber o nome, a legenda leva o do filme
+    assert.deepEqual(nomes({ title: '🎬 Filme\n⚡️ Servidor P2P' }), ['Filme de Teste (2024)', '']);
+    assert.deepEqual(nomes({ title: 'Pacote.S01.1080p.mkv.torrent' }), ['Filme de Teste (2024)', '']);
 });
 
 test('episódio dentro de um pacote sem número de arquivo: pede só o episódio certo', () => {
-    const v = montarVideo({ infoHash: IH, sources: [] }, 'Série', { temporada: 1, episodio: 2 });
-    const s = comoOStremioLe(v.href);
-    assert.match(s.caminho, new RegExp(`^/${IH}/-1/`));
+    const s = comoTorrent(montarVideo({ infoHash: IH, sources: [] }, 'Série', { temporada: 1, episodio: 2 }).href);
+    assert.equal(s.caminho, `/${IH}/-1`);
     const regras = s.consulta.getAll('f').map((f) => { const m = /^\/(.*)\/(.*)$/.exec(f); return new RegExp(m[1], m[2]); });
     const serve = (nome) => regras.some((r) => r.test(nome));
     for (const certo of ['Serie.S01E02.1080p.mkv', 'serie s01 e02 720p.mp4', 'Serie.1x02.avi', 'Serie - S1E2 - Nome.mkv', 'Serie.S01.E02.mkv']) assert.ok(serve(certo), certo);
@@ -279,40 +282,52 @@ test('episódio dentro de um pacote sem número de arquivo: pede só o episódio
 });
 
 test('quando o addon informa o arquivo ou é filme, não inventa filtro', () => {
-    assert.deepEqual(comoOStremioLe(montarVideo({ infoHash: IH, fileIdx: 0 }, 'x', { temporada: 1, episodio: 2 }).href).consulta.getAll('f'), []);
-    assert.deepEqual(comoOStremioLe(montarVideo({ infoHash: IH }, 'x').href).consulta.getAll('f'), []);
-    assert.deepEqual(comoOStremioLe(montarVideo({ infoHash: IH, fileMustInclude: ['/legal/i'] }, 'x').href).consulta.getAll('f'), ['/legal/i']);
+    const filtros = (stream, episodio) => comoTorrent(montarVideo(stream, 'x', episodio).href).consulta.getAll('f');
+    assert.deepEqual(filtros({ infoHash: IH, fileIdx: 0 }, { temporada: 1, episodio: 2 }), []);
+    assert.deepEqual(filtros({ infoHash: IH }), []);
+    assert.deepEqual(filtros({ infoHash: IH, fileMustInclude: ['/legal/i'] }), ['/legal/i']);
 });
 
 test('link magnet vira torrent, com os rastreadores', () => {
-    const s = comoOStremioLe(montarVideo({ url: `magnet:?xt=urn:btih:${IH}&dn=Filme.mkv&tr=udp%3A%2F%2Fum.exemplo%3A80` }, 'Filme').href);
+    const s = comoTorrent(montarVideo({ url: `magnet:?xt=urn:btih:${IH}&dn=Filme.mkv&tr=udp%3A%2F%2Fum.exemplo%3A80` }, 'Filme').href);
     assert.equal(s.caminho, `/${IH}/-1`);
     assert.deepEqual(s.consulta.getAll('tr'), ['tracker:udp://um.exemplo:80']);
-    assert.equal(s.nome, 'Filme.mkv');
 });
 
 test('link direto: endereço, assinatura e cabeçalhos chegam intactos ao site do vídeo', () => {
     const url = 'https://user:senha@cdn.exemplo:8443/v/https%3A%2F%2Fx%2Ff%C3%A9.mp4?sig=a%2Bb%3D&exp=1';
-    const s = comoOStremioLe(montarVideo({ url, behaviorHints: { proxyHeaders: { request: { Referer: 'https://site.exemplo/a?b=c', 'User-Agent': 'X/1 (y; z)' }, response: { 'content-type': 'video/mp4' } } } }, 'Filme').href);
+    const v = montarVideo({ url, behaviorHints: { proxyHeaders: { request: { Referer: 'https://site.exemplo/a?b=c', 'User-Agent': 'X/1 (y; z)' }, response: { 'content-type': 'video/mp4' } } } }, 'Filme (2024)');
+    const s = comoOStremioLe(v.href);
     assert.equal(s.destino, 'https://user:senha@cdn.exemplo:8443');
     assert.equal(s.caminho, '/v/https%3A%2F%2Fx%2Ff%C3%A9.mp4');
     assert.equal(s.busca, '?sig=a%2Bb%3D&exp=1');
     assert.deepEqual(s.cabecalhos, ['Referer:https://site.exemplo/a?b=c', 'User-Agent:X/1 (y; z)']);
+    assert.equal(s.nome, 'Filme (2024).mp4');
+    assert.deepEqual([v.base, v.arquivo, v.alternativa], ['Filme (2024)', 'Filme (2024).mp4', url]);
 });
 
-test('oferece um segundo caminho, sem passar pelo nome escolhido', () => {
-    const torrent = new URL(montarVideo({ infoHash: IH, fileIdx: 1, sources: ['tracker:http://t.exemplo'] }, 'Filme').alternativa);
-    assert.equal(torrent.origin + torrent.pathname, `http://127.0.0.1:11470/${IH}/1`);
-    assert.equal(torrent.searchParams.get('download'), '1');
-    assert.equal(torrent.searchParams.get('tr'), 'tracker:http://t.exemplo');
-    assert.equal(montarVideo({ url: 'https://a.exemplo/f.mp4?x=1' }, 'Filme').alternativa, 'https://a.exemplo/f.mp4?x=1');
+test('link direto: nome com acento, aspas, ponto e vírgula e travessão chega inteiro', () => {
+    const base = 'Ação & Cia; "o fim" (2024) – título 100%';
+    const s = comoOStremioLe(montarVideo({ url: 'https://a.exemplo/a.mp4' }, base).href);
+    assert.equal(s.nome, `${base}.mp4`);
+    assert.match(s.resposta, /^[\x20-\x7e]+$/); // cabeçalho HTTP só aceita ASCII
+    assert.doesNotMatch(s.reserva, /["\\]/);
+    assert.match(s.reserva, /\.mp4$/);
+});
+
+test('link direto: descobre a extensão pelo nome, pelo endereço, pela descrição ou pela medida; sem nada disso, mp4', () => {
+    const nome = (stream, medida) => comoOStremioLe(montarVideo({ url: 'https://a.exemplo/baixar?id=5', ...stream }, 'Dr. Fulano', null, medida).href).nome;
+    assert.equal(nome({ url: 'https://a.exemplo/pasta/Filme.AVI?sig=1' }), 'Dr. Fulano.avi');
+    assert.equal(nome({ title: 'Filme.2024.1080p.mkv\n💾 2 GB' }), 'Dr. Fulano.mkv');
+    assert.equal(nome({ behaviorHints: { filename: 'x.webm' }, title: 'y.mkv' }), 'Dr. Fulano.webm');
+    assert.equal(nome({}, { tamanho: 5e9, extensao: 'mkv' }), 'Dr. Fulano.mkv');
+    assert.equal(nome({}), 'Dr. Fulano.mp4');
+    assert.equal(nome({}, { tamanho: null, extensao: null }), 'Dr. Fulano.mp4');
 });
 
 test('dados estranhos do addon não quebram o link', () => {
-    for (const stream of [{ infoHash: IH, fileIdx: 'x', sources: 'nada', behaviorHints: null }, { infoHash: IH, fileIdx: null, sources: [1, null, 'tracker:a'], title: 5 }, { url: 'https://a.exemplo', behaviorHints: { proxyHeaders: { request: 'x' }, filename: 9 } }]) {
-        assert.ok(comoOStremioLe(montarVideo(stream, 'Filme').href).nome.startsWith('Filme'));
-    }
-    assert.match(comoOStremioLe(montarVideo({ infoHash: IH, fileIdx: 'x' }, 'Filme').href).caminho, new RegExp(`^/${IH}/-1/`));
+    for (const stream of [{ infoHash: IH, fileIdx: 'x', sources: 'nada', behaviorHints: null }, { infoHash: IH, fileIdx: null, sources: [1, null, 'tracker:a'], title: 5 }]) assert.equal(comoTorrent(montarVideo(stream, 'Filme').href).caminho, `/${IH}/-1`);
+    assert.equal(comoOStremioLe(montarVideo({ url: 'https://a.exemplo', behaviorHints: { proxyHeaders: { request: 'x' }, filename: 9 } }, 'Filme').href).nome, 'Filme.mp4');
 });
 
 /* ----------------------------------------------------------- legendas -- */
