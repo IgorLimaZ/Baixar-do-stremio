@@ -1,16 +1,16 @@
 :root {
     --papel: #edf0f3; --folha: #fff; --tinta: #18212c; --apoio: #526070; --linha: #cbd3dc;
-    --acao: #1446c8; --acao-texto: #fff; --marca: #dfe7fb; --certo: #0a6b34; --errado: #a8231b;
+    --acao: #1446c8; --acao-texto: #fff; --aba: #1446c8; --marca: #dfe7fb; --certo: #0a6b34; --errado: #a8231b;
 }
 @media (prefers-color-scheme: dark) {
     :root {
         --papel: #202a36; --folha: #2a3542; --tinta: #e9eef3; --apoio: #a9b6c4; --linha: #43505f;
-        --acao: #a9c2ff; --acao-texto: #14203a; --marca: #33425a; --certo: #7fd8a0; --errado: #ffa79f;
+        --acao: #a9c2ff; --acao-texto: #14203a; --aba: #3a6be8; --marca: #33425a; --certo: #7fd8a0; --errado: #ffa79f;
     }
 }
 * { box-sizing: border-box; margin: 0; }
 [hidden] { display: none !important; }
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; scroll-padding-top: 4rem; } /* a altura da fileira de addons */
 body { background: var(--papel); color: var(--tinta); font: 1rem/1.5 "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; }
 main { max-width: 44rem; margin: 0 auto; padding: 0 1rem 3rem; }
 section { margin-top: 2rem; }
@@ -63,20 +63,35 @@ ul { list-style: none; padding: 0; }
 .lista li { display: flex; gap: 1rem; align-items: center; justify-content: space-between; border-top: 1px solid var(--linha); overflow-wrap: anywhere; }
 .lista li:last-child { border-bottom: 1px solid var(--linha); }
 
-/* Versões: a linha toda é o alvo do toque. */
-#versoes:not(.varias) h3 { display: none; }
-#versoes ul { margin-top: .5rem; border-bottom: 1px solid var(--linha); }
-#versoes li { border-top: 1px solid var(--linha); }
-#versoes label { display: flex; gap: .8rem; padding: .8rem .6rem; font-weight: 400; cursor: pointer; }
-#versoes li:has(:checked) { background: var(--marca); }
-#versoes input { flex: none; width: 1.35rem; height: 1.35rem; margin: .1rem 0 0; accent-color: var(--acao); }
-.corpo { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+/* Os addons, como no Stremio: um toque deixa só as versões daquele. */
+.addons {
+    position: sticky; top: 0; z-index: 1; display: flex; gap: .25rem; margin: 0 -1rem; padding: .5rem 1rem;
+    overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; background: var(--papel);
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 1rem calc(100% - 1rem), transparent);
+    mask-image: linear-gradient(to right, transparent, #000 1rem calc(100% - 1rem), transparent);
+}
+.addons button {
+    flex: none; max-width: 17rem; min-height: 2.75rem; padding: .5rem 1.1rem; border: 0; border-radius: 99px;
+    background: none; color: var(--apoio); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+}
+.addons button[aria-pressed=true] { background: var(--aba); color: #fff; }
+@media (hover: hover) and (pointer: fine) { .addons { flex-wrap: wrap; } } /* com mouse não há como arrastar a fileira */
+@media (prefers-reduced-motion: no-preference) { .addons { scroll-behavior: smooth; } }
+
+/* Versões: o cartão todo é o alvo do toque. */
+#versoes.de-um h3 { display: none; }
+#versoes > :first-child h3 { margin-top: .5rem; }
+#versoes ul { display: grid; gap: .75rem; margin-top: .5rem; }
+#versoes li { background: var(--folha); border-radius: 12px; }
+#versoes li:has(:checked) { background: var(--marca); box-shadow: 0 0 0 2px var(--acao); }
+#versoes label { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .3rem .7rem; padding: .9rem 1rem; font-weight: 400; overflow-wrap: anywhere; cursor: pointer; }
+#versoes input { width: 1.35rem; height: 1.35rem; margin: .1rem 0 0; accent-color: var(--acao); }
+.corpo { display: contents; }
+.nome { font-weight: 700; }
+#versoes small, .ficha { grid-column: 1 / -1; }
+#versoes small { font-size: .95rem; line-height: 1.45; color: var(--apoio); white-space: pre-line; }
 .ficha { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .9rem; font-variant-numeric: tabular-nums; }
-.ficha b { font-weight: 700; }
-.ficha .resolucao { min-width: 3.5rem; }
-.ficha .tamanho { min-width: 4.6rem; }
 .ficha .falta { font-size: .925rem; color: var(--apoio); }
-#versoes small { display: block; font-size: .925rem; line-height: 1.45; color: var(--apoio); white-space: pre-line; }
 .falha { margin-top: .75rem; color: var(--errado); }
 
 /* O que fazer com a versão escolhida, sempre à mão. */

@@ -197,11 +197,10 @@ export function explicarRecusadas(streams) {
         : `${total} versões ficaram de fora porque o navegador não consegue salvar: ${listar(partes)}.`;
 }
 
-export function descreverVersao(stream) {
+// Nome e texto de uma versão, como o Stremio os mostra. Sem nome próprio, vale o do addon.
+export function descreverVersao(stream, addon) {
     const linhas = (t) => textoDe(t).split('\n').map((l) => l.trim()).filter(Boolean);
-    const nome = linhas(stream.name).join(' ');
-    const texto = linhas(stream.description || stream.title).join('\n');
-    return { nome: nome || (texto ? '' : 'Vídeo sem descrição'), texto };
+    return { nome: linhas(stream.name).join(' ') || addon, texto: linhas(stream.description || stream.title).join('\n') };
 }
 
 /* ------------------------------------------------- ficha do arquivo -- */
@@ -294,12 +293,6 @@ export function faltaNaFicha({ resolucao, tamanho, extensao }, stream = {}) {
     }
     const falta = [...doVideo, ...doArquivo];
     return falta.length ? naoInformados(falta) : '';
-}
-
-// O nome da versão costuma ser só "Addon 1080p", o que a página já mostra em outro lugar.
-export function nomeSemRepeticao(nome, addon) {
-    const resto = nome.toLowerCase().replace(addon.toLowerCase(), '').trim();
-    return /[\p{L}\p{N}]/u.test(resto.replace(/^(\d{3,4}[pi]|[248]k|uhd|fhd|full\s?hd|[hs]d)$/, '')) ? nome : '';
 }
 
 /* ------------------------------------------------------ link do vídeo -- */

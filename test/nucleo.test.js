@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import querystring from 'node:querystring';
 import {
     enderecoDeAddon, recurso, empacotar, desempacotar, lerRota, linksDoAddon, episodioDe, darNome,
-    motivoParaNaoBaixar, explicarRecusadas, descreverVersao, fichaDoArquivo, faltaNaFicha, daParaMedir, nomeSemRepeticao, montarVideo, listarLegendas, escolherLegenda, prepararLegenda,
+    motivoParaNaoBaixar, explicarRecusadas, descreverVersao, fichaDoArquivo, faltaNaFicha, daParaMedir, montarVideo, listarLegendas, escolherLegenda, prepararLegenda,
 } from '../public/nucleo.js';
 
 const IH = '8717ef6a5b5c02c43624fff2cf6d0b0d241eedeb';
@@ -173,9 +173,9 @@ test('conta, numa frase, por que algumas versões não aparecem', () => {
 });
 
 test('descreve a versão com o texto do addon, sem repetir linhas vazias', () => {
-    assert.deepEqual(descreverVersao({ name: 'Fonte\n1080p', title: 'Filme.2024.1080p.mkv\n\n 💾 2.1 GB ' }), { nome: 'Fonte 1080p', texto: 'Filme.2024.1080p.mkv\n💾 2.1 GB' });
-    assert.deepEqual(descreverVersao({ description: 'só isto' }), { nome: '', texto: 'só isto' });
-    assert.deepEqual(descreverVersao({ name: 7, description: { a: 1 } }), { nome: 'Vídeo sem descrição', texto: '' });
+    assert.deepEqual(descreverVersao({ name: 'Fonte\n1080p', title: 'Filme.2024.1080p.mkv\n\n 💾 2.1 GB ' }, 'Addon'), { nome: 'Fonte 1080p', texto: 'Filme.2024.1080p.mkv\n💾 2.1 GB' });
+    assert.deepEqual(descreverVersao({ description: 'só isto' }, 'Addon'), { nome: 'Addon', texto: 'só isto' }); // sem nome, o Stremio usa o do addon
+    assert.deepEqual(descreverVersao({ name: 7, description: { a: 1 } }, 'Addon'), { nome: 'Addon', texto: '' });
 });
 
 /* ------------------------------------------------- ficha do arquivo -- */
@@ -242,14 +242,6 @@ test('link direto sem tamanho pode ser medido; o que foi medido entra na ficha',
     assert.equal(daParaMedir({ url: `magnet:?xt=urn:btih:${IH}` }), false);
 });
 
-test('não repete, embaixo, o nome do addon e a resolução que já estão à vista', () => {
-    assert.equal(nomeSemRepeticao('Fonte Um 1080p', 'Fonte Um'), '');
-    assert.equal(nomeSemRepeticao('1080p', 'Fonte Um'), '');
-    assert.equal(nomeSemRepeticao('fonte um 4k', 'Fonte Um'), '');
-    assert.equal(nomeSemRepeticao('[RD+] Fonte Um 4k', 'Fonte Um'), '[RD+] Fonte Um 4k');
-    assert.equal(nomeSemRepeticao('Dublado 1080p', 'Fonte Um'), 'Dublado 1080p');
-    assert.equal(nomeSemRepeticao('', 'Fonte Um'), '');
-});
 
 /* ------------------------------------------------------ link do vídeo -- */
 

@@ -1,7 +1,7 @@
 import {
     DADOS, DOMINIO_PUBLICO, IDIOMAS, LEGENDAS, daParaMedir, darNome, descreverVersao, enderecoDeAddon, enderecoWeb, episodioDe, escolherLegenda,
     explicarRecusadas, faltaNaFicha, fichaDoArquivo, lerRota, linksDoAddon, listarLegendas, montarVideo, motivoParaNaoBaixar,
-    nomeSemRepeticao, objetosDe, prepararLegenda, recurso, textoDe,
+    objetosDe, prepararLegenda, recurso, textoDe,
 } from './nucleo.js';
 
 const PROPRIO = 'online.baixar-com-legenda'; // o id que está no manifesto, em api/addon.js
@@ -157,7 +157,7 @@ $('form-fonte').addEventListener('submit', async (e) => {
         mostrarFontes();
         $('fonte').value = '';
         responder(`${info.nome} adicionado.`);
-        if (visita && nova) visita.incluir(url);
+        if (visita && nova) visita.adicionar(url);
     } catch (erro) {
         responder(erro.message, 'erro');
     }
@@ -179,22 +179,21 @@ $('copiar').addEventListener('click', async () => {
 function abrirTitulo({ tipo, id, fontes: doLink }) {
     const episodio = episodioDe(id);
     const consultadas = new Set();
-    const recusadas = [];
+    const grupos = []; // um por addon, na ordem da lista: { url, nome, aba, caixa, versoes, escolhida, recusadas }
+    const todos = criarAba('Todos', null);
     const buscasDeLegenda = new Map();
+    let filtro = null; // o addon escolhido na fileira; sem ele, aparecem todos
     let pendentes = 0;
     let meta = null;
-    let versao = null; // a escolhida: { stream, addon, medida, medindo, corpo }
+    let versao = null; // a escolhida: { stream, grupo, linha, marca, corpo, medida, medindo }
     let video = null; // { href, arquivo, base, alternativa }
-    let legendas = [];
-    let posicao = -1; // legenda escolhida
-    let listagem = Promise.resolve();
-    let arquivo = Promise.resolve(null); // a legenda escolhida, já convertida
+    let legendas = null; // as da versão escolhida: { lista, posicao, arquivo, listagem }
     let tentativa = 0; // cada toque em baixar
     const legendasSalvas = new Set();
     const versaoDaLinha = new WeakMap();
 
     const atual = () => visita === esta;
-    const nomeDaVersao = () => textoDe((versao.stream.behaviorHints || {}).filename) || descreverVersao(versao.stream).texto.split('\n')[0];
+    const nomeDaVersao = ({ stream }) => textoDe((stream.behaviorHints || {}).filename) || descreverVersao(stream).texto.split('\n')[0];
 
     /* ---- o que é ---- */
     async function identificar() {
@@ -211,9 +210,41 @@ function abrirTitulo({ tipo, id, fontes: doLink }) {
         if (versao) montar();
     }
 
+    /* ---- fileira de addons, como no Stremio ---- */
+    function criarAba(texto, grupo) {
+        const aba = criar('button', texto);
+        aba.type = 'button';
+        aba.setAttribute('aria-pressed', 'false');
+        aba.addEventListener('click', () => abrirAba(grupo));
+        return aba;
+    }
+
+    function abrirAba(grupo) {
+        filtrar(grupo);
+        // Se a lista estava rolada, volta ao começo dela, logo abaixo da fileira.
+        const coberto = $('addons').getBoundingClientRect().bottom - $('versoes').getBoundingClientRect().top;
+        if (coberto > 0) scrollBy(0, -coberto);
+    }
+
+    // Deixa à vista só as versões de um addon, ou as de todos.
+    function filtrar(grupo) {
+        filtro = grupo;
+        $('versoes').classList.toggle('de-um', Boolean(grupo));
+        for (const g of grupos) g.caixa.hidden = Boolean(grupo) && g !== grupo;
+        for (const aba of $('addons').children) aba.setAttribute('aria-pressed', String(aba === (grupo ? grupo.aba : todos)));
+
+        const [fileira, aba] = [$('addons'), grupo ? grupo.aba : todos];
+        fileira.scrollTo({ left: aba.offsetLeft - (fileira.clientWidth - aba.offsetWidth) / 2 });
+
+        // O botão de baixar fala sempre de uma versão que está à vista.
+        if (grupo && grupo.versoes.length && !grupo.versoes.includes(versao)) marcar(grupo.escolhida || grupo.versoes[0]);
+        $('barra').hidden = !versao || Boolean(grupo && !grupo.versoes.length);
+        atualizar();
+    }
+
     /* ---- versões ---- */
-    function mostrarProcura() {
-        const achou = $('versoes').querySelector('li');
+    function atualizar() {
+        const achou = grupos.some((g) => g.versoes.length);
         const minhas = [...consultadas].filter((f) => f !== DOMINIO_PUBLICO);
         let texto = '';
         if (!achou) {
@@ -224,37 +255,37 @@ function abrirTitulo({ tipo, id, fontes: doLink }) {
         escrever($('procura'), texto);
         $('titulo-versoes').hidden = !achou;
         escrever($('titulo-fontes'), minhas.length ? 'Faltou algum addon?' : 'Adicione o addon que você usa para assistir');
-        escrever($('recusadas'), explicarRecusadas(recusadas));
-        $('versoes').classList.toggle('varias', $('versoes').querySelectorAll('ul').length > 1);
+        escrever($('recusadas'), explicarRecusadas((filtro ? [filtro] : grupos).flatMap((g) => g.recusadas)));
+        $('addons').hidden = !achou || grupos.filter((g) => !g.aba.hidden).length < 2;
     }
 
-    // Em destaque, o que ajuda a escolher: resolução, tamanho e extensão. Embaixo, o texto do addon.
+    // Nome e texto iguais aos do Stremio; embaixo, o que ajuda a escolher: resolução, tamanho e extensão.
     function pintarVersao(v) {
-        const { nome, texto } = descreverVersao(v.stream);
+        const { nome, texto } = descreverVersao(v.stream, v.grupo.nome);
         const dados = fichaDoArquivo(v.stream, v.medida);
         const ficha = criar('span', '', 'ficha');
         for (const campo of ['resolucao', 'tamanho', 'extensao']) if (dados[campo]) ficha.append(criar('b', dados[campo], campo));
-        const temFicha = ficha.childElementCount > 0;
-        if (!temFicha) ficha.append(criar('b', nome || 'Vídeo'));
         const falta = v.medindo ? 'medindo o tamanho…' : faltaNaFicha(dados, v.stream);
         if (falta) ficha.append(criar('span', falta, 'falta'));
-        const resto = [temFicha ? nomeSemRepeticao(nome, v.addon) : '', texto].filter(Boolean).join('\n');
-        v.corpo.replaceChildren(ficha, ...(resto ? [criarQuebravel('small', resto)] : []));
+        v.corpo.replaceChildren(criar('b', nome, 'nome'), ...(texto ? [criarQuebravel('small', texto)] : []), ficha);
     }
 
-    function linhaDaVersao(stream, addon) {
-        const v = { stream, addon, medida: null, medindo: false, corpo: criar('span', '', 'corpo') };
-        const li = criar('li');
+    function criarVersao(stream, grupo) {
+        const v = { stream, grupo, linha: criar('li'), marca: criar('input'), corpo: criar('span', '', 'corpo'), medida: null, medindo: false };
         const rotulo = criar('label');
-        const marca = criar('input');
-        marca.type = 'radio';
-        marca.name = 'versao';
-        marca.addEventListener('change', () => escolher(v));
-        rotulo.append(marca, v.corpo);
-        li.append(rotulo);
-        versaoDaLinha.set(li, v);
+        v.marca.type = 'radio';
+        v.marca.name = 'versao';
+        v.marca.addEventListener('change', () => escolher(v));
+        rotulo.append(v.marca, v.corpo);
+        v.linha.append(rotulo);
+        versaoDaLinha.set(v.linha, v);
         pintarVersao(v);
-        return li;
+        return v;
+    }
+
+    function marcar(v) {
+        v.marca.checked = true;
+        escolher(v);
     }
 
     // Mede só o que está à vista, para não perguntar por uma lista inteira que ninguém vai ler.
@@ -276,62 +307,76 @@ function abrirTitulo({ tipo, id, fontes: doLink }) {
         if (v === versao) montar();
     }
 
-    async function consultar(url, grupo) {
+    async function consultar(grupo) {
+        const { url, aba, caixa } = grupo;
         pendentes += 1;
-        grupo.replaceChildren();
-        mostrarProcura();
+        caixa.replaceChildren();
+        atualizar();
         const [manifesto, resposta] = await Promise.allSettled([conhecer(url), ler(recurso(url, 'stream', tipo, id))]);
         if (!atual()) return;
         pendentes -= 1;
         const info = manifesto.value;
-        const nome = info ? info.nome : new URL(url).host;
+        if (info) grupo.nome = info.nome;
         if (resposta.status === 'fulfilled') {
             const streams = objetosDe((resposta.value || {}).streams);
             const boas = streams.filter((s) => !motivoParaNaoBaixar(s));
-            if (url !== DOMINIO_PUBLICO) recusadas.push(...streams.filter(motivoParaNaoBaixar));
-            if (boas.length) mostrarVersoes(grupo, nome, boas);
+            if (url !== DOMINIO_PUBLICO) grupo.recusadas = streams.filter(motivoParaNaoBaixar);
+            if (boas.length) mostrarVersoes(grupo, boas);
+            escrever(aba, grupo.nome);
+            aba.hidden = !boas.length && !grupo.recusadas.length;
         } else if (url !== DOMINIO_PUBLICO && (!info || info.videos)) {
-            const aviso = criar('p', `${nome} não respondeu. `, 'falha');
-            aviso.append(botao('Tentar de novo', () => consultar(url, grupo)));
-            grupo.append(aviso);
+            const aviso = criar('p', `${grupo.nome} não respondeu. `, 'falha');
+            aviso.append(botao('Tentar de novo', () => consultar(grupo)));
+            caixa.append(aviso);
         }
-        mostrarProcura();
+        atualizar();
     }
 
-    function mostrarVersoes(grupo, nome, streams) {
+    function mostrarVersoes(grupo, streams) {
         const ul = criar('ul');
-        ul.append(...streams.map((s) => linhaDaVersao(s, nome)));
-        for (const li of ul.children) if (daParaMedir(versaoDaLinha.get(li).stream)) aVista.observe(li);
-        const resto = [...ul.children].slice(DE_INICIO);
-        resto.forEach((li) => { li.hidden = true; });
-        grupo.append(criar('h3', nome), ul);
+        grupo.versoes = streams.map((s) => criarVersao(s, grupo));
+        ul.append(...grupo.versoes.map((v) => v.linha));
+        for (const v of grupo.versoes) if (daParaMedir(v.stream)) aVista.observe(v.linha);
+        const resto = grupo.versoes.slice(DE_INICIO);
+        resto.forEach((v) => { v.linha.hidden = true; });
+        grupo.caixa.append(criar('h3', grupo.nome), ul);
         if (resto.length) {
             const mais = botao(`Mostrar mais ${resto.length}`, () => {
-                resto.forEach((li) => { li.hidden = false; });
+                resto.forEach((v) => { v.linha.hidden = false; });
                 mais.remove();
-                resto[0].querySelector('input').focus();
+                resto[0].marca.focus();
             });
-            grupo.append(mais);
+            grupo.caixa.append(mais);
         }
-        if (!versao) {
-            ul.querySelector('input').checked = true;
-            escolher(versaoDaLinha.get(ul.firstElementChild));
-        }
+        if (!versao) marcar(grupo.versoes[0]);
     }
 
-    function incluir(url) {
+    async function incluir(url) {
         if (consultadas.has(url)) return;
         consultadas.add(url);
         buscasDeLegenda.clear();
-        const grupo = criar('div');
-        $('versoes').append(grupo);
-        consultar(url, grupo);
+        const grupo = { url, nome: new URL(url).host, caixa: criar('div'), versoes: [], escolhida: null, recusadas: [] };
+        grupo.aba = criarAba('', grupo);
+        grupo.aba.hidden = true; // até o addon responder
+        grupos.push(grupo);
+        $('addons').append(grupo.aba);
+        $('versoes').append(grupo.caixa);
         if (versao) procurarLegendas();
+        await consultar(grupo);
+        return grupo;
+    }
+
+    // Quem adiciona um addon por aqui quer ver o que ele trouxe.
+    async function adicionar(url) {
+        filtrar(null); // se ele não responder, o aviso fica à vista
+        const grupo = await incluir(url);
+        if (atual() && grupo && !grupo.aba.hidden && !$('addons').hidden) abrirAba(grupo);
     }
 
     function escolher(v) {
         versao = v;
-        tentativa += 1; // deixa de acompanhar o pedido da versão anterior
+        v.grupo.escolhida = v;
+        tentativa += 1; // os avisos do pedido anterior não são mais sobre a versão escolhida
         $('barra').hidden = false;
         avisar(ANTES);
         $('ajuda').hidden = true;
@@ -340,7 +385,7 @@ function abrirTitulo({ tipo, id, fontes: doLink }) {
     }
 
     function montar() {
-        const { titulo, base } = darNome(id, meta, nomeDaVersao());
+        const { titulo, base } = darNome(id, meta, nomeDaVersao(versao));
         video = montarVideo(versao.stream, base, episodio, versao.medida);
         $('baixar').href = video.href;
         $('outro-caminho').hidden = !video.alternativa;
@@ -367,37 +412,40 @@ function abrirTitulo({ tipo, id, fontes: doLink }) {
         }
     }
 
+    // Vai até o fim mesmo que a pessoa passe a olhar outra versão, para este vídeo não ficar sem a legenda dele.
     async function acompanhar(aba) {
         tentativa += 1;
-        const [vez, inicio, { alternativa }] = [tentativa, Date.now(), video];
+        const [vez, inicio, dele, { base, alternativa }] = [tentativa, Date.now(), legendas, video];
+        const naTela = () => vez === tentativa; // a barra ainda fala deste pedido
         let demorou = false;
         avisar(PEDINDO);
         for (;;) {
             await esperar(200);
-            if (vez !== tentativa || !atual()) return;
+            if (!atual()) return;
             const situacao = olhar(aba);
             if (situacao === 'erro') {
+                if (!naTela()) return; // a aba fica aberta, com o erro nela
                 aba.close();
                 avisar(alternativa ? SEM_DIRETO : SEM_TORRENT, true);
                 return;
             }
             if (situacao === 'baixando') {
-                avisar(COMECOU);
-                salvarLegenda(false);
+                if (naTela()) avisar(COMECOU);
+                salvarLegenda(dele, base, false);
                 return;
             }
             if (!demorou && Date.now() - inicio > 8000) {
                 demorou = true;
-                avisar(alternativa ? ESPERANDO : PROCURANDO);
-                salvarLegenda(false); // há navegadores que não fecham a aba
+                if (naTela()) avisar(alternativa ? ESPERANDO : PROCURANDO);
+                salvarLegenda(dele, base, false); // há navegadores que não fecham a aba
             }
         }
     }
 
     /* ---- legendas ---- */
-    function buscarLegendas() {
+    function buscarLegendas({ stream }) {
         // Quando o addon informa a "impressão digital" do vídeo, a busca acha legendas já sincronizadas.
-        const { videoHash, videoSize, filename } = versao.stream.behaviorHints || {};
+        const { videoHash, videoSize, filename } = stream.behaviorHints || {};
         const extra = textoDe(videoHash) ? { videoHash, videoSize, filename } : {};
         const chave = JSON.stringify(extra);
         if (!buscasDeLegenda.has(chave)) {
@@ -417,58 +465,59 @@ function abrirTitulo({ tipo, id, fontes: doLink }) {
 
     function procurarLegendas() {
         const v = versao;
+        const l = { lista: [], posicao: -1, arquivo: Promise.resolve(null) };
         const desligada = preferido() === 'nenhuma';
-        legendas = [];
-        posicao = -1;
-        arquivo = Promise.resolve(null);
+        legendas = l;
         $('legenda').replaceChildren(new Option('Procurando…', ''));
         $('legenda').disabled = true;
         $('so-legenda').hidden = true;
         escrever($('aviso-legenda'), '');
         escrever($('baixar'), desligada ? 'Baixar só o vídeo' : 'Baixar vídeo e legenda');
-        listagem = buscarLegendas().then((entradas) => {
-            if (!atual() || versao !== v) return;
-            const proprias = objetosDe(v.stream.subtitles).map((l) => ({ ...l, propria: true }));
-            legendas = listarLegendas([...proprias, ...entradas], nomeDaVersao());
-            $('legenda').replaceChildren(new Option('Sem legenda', ''), ...legendas.map((l, i) => new Option(l.rotulo, String(i))));
-            $('legenda').disabled = false;
-            usarLegenda(escolherLegenda(legendas, preferido()));
-            if (posicao < 0 && !desligada) avisarFalta(preferido());
+        l.listagem = buscarLegendas(v).then((entradas) => {
+            if (!atual()) return;
+            const proprias = objetosDe(v.stream.subtitles).map((x) => ({ ...x, propria: true }));
+            l.lista = listarLegendas([...proprias, ...entradas], nomeDaVersao(v));
+            if (l === legendas) {
+                $('legenda').replaceChildren(new Option('Sem legenda', ''), ...l.lista.map((x, i) => new Option(x.rotulo, String(i))));
+                $('legenda').disabled = false;
+            }
+            usarLegenda(l, escolherLegenda(l.lista, preferido()));
+            if (l === legendas && l.posicao < 0 && !desligada) avisarFalta(preferido());
         });
     }
 
     function avisarFalta(idioma) {
         const nome = idioma.startsWith('pt') ? 'português' : (IDIOMAS[idioma] || { nome: 'seu idioma' }).nome.toLowerCase();
-        escrever($('aviso-legenda'), `Não achei legenda em ${nome}.${legendas.length ? ' Há em outros idiomas.' : ''}`);
+        escrever($('aviso-legenda'), `Não achei legenda em ${nome}.${legendas.lista.length ? ' Há em outros idiomas.' : ''}`);
     }
 
-    function usarLegenda(i) {
-        posicao = i;
+    function usarLegenda(l, i) {
+        l.posicao = i;
+        l.arquivo = i < 0 ? Promise.resolve(null) : obterLegenda(l, l.lista[i]);
+        if (l !== legendas) return;
         $('legenda').value = i < 0 ? '' : String(i);
         $('so-legenda').hidden = i < 0;
         escrever($('aviso-legenda'), '');
         escrever($('baixar'), i < 0 ? 'Baixar só o vídeo' : 'Baixar vídeo e legenda');
-        arquivo = i < 0 ? Promise.resolve(null) : obterLegenda(legendas[i]);
     }
 
     // Já traz o arquivo escolhido, para o toque salvar na hora. Se vier quebrado, usa o próximo do mesmo idioma.
-    async function obterLegenda(l) {
-        const pronta = await ler(l.url, 'arrayBuffer').then((b) => prepararLegenda(new Uint8Array(b)), () => null);
-        if (pronta || legendas[posicao] !== l) return pronta;
-        l.quebrada = true;
-        $('legenda').options[posicao + 1].disabled = true;
-        usarLegenda(legendas.findIndex((x) => x.idioma === l.idioma && !x.quebrada));
-        if (posicao < 0) escrever($('aviso-legenda'), 'As legendas desse idioma não abriram. Escolha outra.');
-        return arquivo;
+    async function obterLegenda(l, legenda) {
+        const pronta = await ler(legenda.url, 'arrayBuffer').then((b) => prepararLegenda(new Uint8Array(b)), () => null);
+        if (pronta || l.lista[l.posicao] !== legenda) return pronta;
+        legenda.quebrada = true;
+        if (l === legendas) $('legenda').options[l.posicao + 1].disabled = true;
+        usarLegenda(l, l.lista.findIndex((x) => x.idioma === legenda.idioma && !x.quebrada));
+        if (l === legendas && l.posicao < 0) escrever($('aviso-legenda'), 'As legendas desse idioma não abriram. Escolha outra.');
+        return l.arquivo;
     }
 
     // Ao tentar o mesmo vídeo de novo, a legenda não se repete; só quando a pessoa pede "Só a legenda".
-    async function salvarLegenda(repetir = true) {
-        const { base } = video; // o nome que o vídeo está recebendo agora
-        await listagem;
-        const pronta = await arquivo;
+    async function salvarLegenda(l, base, repetir) {
+        await l.listagem;
+        const pronta = await l.arquivo;
         if (!pronta) return;
-        const chave = JSON.stringify([base, pronta.texto.length, legendas[posicao] && legendas[posicao].url]);
+        const chave = JSON.stringify([base, pronta.texto.length, l.posicao < 0 || l.lista[l.posicao].url]);
         if (!repetir && legendasSalvas.has(chave)) return;
         legendasSalvas.add(chave);
         const a = criar('a');
@@ -481,15 +530,17 @@ function abrirTitulo({ tipo, id, fontes: doLink }) {
     }
 
     const esta = {
-        incluir,
-        salvarLegenda,
+        adicionar,
         acompanhar,
+        salvarLegenda: (repetir) => salvarLegenda(legendas, video.base, repetir),
         fechar: () => aVista.disconnect(),
         usarLegenda(i) {
-            guardar('idioma', i < 0 ? 'nenhuma' : legendas[i].idioma);
-            usarLegenda(i);
+            guardar('idioma', i < 0 ? 'nenhuma' : legendas.lista[i].idioma);
+            usarLegenda(legendas, i);
         },
         iniciar() {
+            $('addons').replaceChildren(todos);
+            filtrar(null);
             identificar();
             [...doLink, ...fontes, DOMINIO_PUBLICO].forEach(incluir);
         },
@@ -509,7 +560,7 @@ $('baixar').addEventListener('click', (e) => {
         visita.salvarLegenda(false); // o navegador não deixou acompanhar: o próprio link abre a aba
     }
 });
-$('so-legenda').addEventListener('click', () => visita.salvarLegenda());
+$('so-legenda').addEventListener('click', () => visita.salvarLegenda(true));
 $('legenda').addEventListener('change', () => visita.usarLegenda($('legenda').value === '' ? -1 : Number($('legenda').value)));
 
 /* ------------------------------------------------------------- início -- */

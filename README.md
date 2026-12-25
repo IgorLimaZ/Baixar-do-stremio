@@ -15,6 +15,7 @@ Cada mudança enviada para este repositório é publicada sozinha.
 
 ## O que saber
 
+- As versões ficam separadas por addon, como no Stremio: a fileira no alto da lista mostra todos ou só o que você tocar. Nela entram os addons que você adicionou na página.
 - Cada versão mostra a resolução, o tamanho e a extensão do arquivo. Quando o addon de conteúdo não envia o tamanho de um link direto, a página pergunta ao site do vídeo. O tamanho de um torrent aparece quando o download começa.
 - Links diretos são salvos com o nome do filme. Torrents vêm com o nome original, e a legenda usa esse mesmo nome quando o addon o informa.
 - O Stremio precisa estar aberto no mesmo aparelho até o download terminar. É ele que busca o vídeo; o navegador só salva.
